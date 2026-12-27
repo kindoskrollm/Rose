@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Rose</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #050508;
+      overflow: hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      color: #f3f4f6;
+    }
+
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Полупрозрачное окно bloom.py снизу */
+    .code-window {
+      position: fixed;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(92vw, 410px);
+      height: 152px;
+      background: rgba(12, 14, 22, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 14px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 24px rgba(255, 65, 105, 0.12);
+      overflow: hidden;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .code-titlebar {
+      height: 28px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.035);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.56);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    .dot.r { background: #ff5f56; }
+    .dot.y { background: #ffbd2e; }
+    .dot.g { background: #27c93f; }
+
+    .code-title {
+      margin: 0 auto;
+      padding-right: 26px;
+      letter-spacing: 0.02em;
+    }
+
+    .code-body {
+      position: relative;
+      height: calc(100% - 28px);
+      overflow: hidden;
+      padding: 8px 12px;
+      font-size: 10.5px;
+      line-height: 1.42;
+      color: rgba(224, 232, 245, 0.78);
+      mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%);
+    }
+
+    .code-scroll {
+      will-change: transform;
+    }
+
+    .kw { color: #ff7b9c; }
+    .fn { color: #79c0ff; }
+    .num { color: #ffb86c; }
+    .cm { color: #7d8590; }
+    .str { color: #ffd580; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="code-window" id="code-window">
+    <div class="code-titlebar">
+      <span class="dot r"></span>
+      <span class="dot y"></span>
+      <span class="dot g"></span>
+      <span class="code-title">bloom.py — main()</span>
+    </div>
+    <div class="code-body">
+      <div class="code-scroll" id="code-scroll"></div>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#050508');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#050508');
+    }
+
+    const rawCode = [
+      '<span class="kw">import</span> math, time, bloom',
+      '<span class="kw">from</span> rose_surface <span class="kw">import</span> petals, stem, orbits',
+      '<span class="kw">from</span> screen <span class="kw">import</span> glow, particles, render',
+      '',
+      'GLYPHS = <span class="str">" .:-=+*#%@"</span>',
+      'LOOP_DURATION = <span class="num">15.0</span>',
+      '',
+      '<span class="kw">def</span> <span class="fn">quantum_rose</span>(u, v, t):',
+      '    core = math.exp(-<span class="num">3.2</span> * (v - <span class="num">0.2</span>) ** <span class="num">2</span>)',
+      '    wave = <span class="num">1.0</span> - <span class="num">0.42</span> * (<span class="num">1.0</span> - ((<span class="num">5</span> * u) % <span class="num">1.0</span>)) ** <span class="num">2</span>',
+      '    curl = math.sin(v * math.pi) * wave',
+      '    <span class="kw">return</span> curl, core + <span class="num">0.15</span> * math.sin(t * <span class="num">2.0</span>)',
+      '',
+      '<span class="kw">class</span> <span class="fn">Screen</span>:',
+      '    <span class="kw">def</span> <span class="fn">__init__</span>(self, w, h):',
+      '        self.zbuf = [<span class="num">-1e9</span>] * (w * h)',
+      '        self.orbit_flux = <span class="num">1.45</span>',
+      '',
+      '    <span class="kw">def</span> <span class="fn">project</span>(self, x, y, z, yaw):',
+      '        rx = x * math.cos(yaw) - z * math.sin(yaw)',
+      '        rz = x * math.sin(yaw) + z * math.cos(yaw)',
+      '        <span class="kw">return</span> rx, y, <span class="num">1.0</span> / (rz + <span class="num">3.2</span>)',
+      '',
+      '<span class="cm"># shader pass: gold core + crimson rim + orbits</span>',
+      '<span class="kw">def</span> <span class="fn">main</span>():',
+      '    <span class="kw">while</span> <span class="kw">True</span>:',
+      '        t = time.monotonic() % LOOP_DURATION',
+      '        render(glow(particles(t)), orbits(t))'
+    ].join('\n');
+
+    const codeScroll = document.getElementById('code-scroll');
+    codeScroll.innerHTML = `<pre>${rawCode}\n\n${rawCode}</pre>`;
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+
+    let W = 0, H = 0, dpr = 1;
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const POINTS = [];
+    const GLYPHS = '.,:;+*#%@';
+
+    // Бутон розы (больше слоёв для глубины)
+    const U_STEPS = 180;
+    const V_STEPS = 78;
+    for (let iu = 0; iu < U_STEPS; iu++) {
+      const u = iu / U_STEPS;
+      const theta = u * Math.PI * 12;
+      for (let iv = 1; iv < V_STEPS; iv++) {
+        const v = iv / V_STEPS;
+        const petalWave = 1 - 0.42 * Math.pow(1 - ((5 * u) % 1), 2);
+        const openFactor = 0.25 + 0.78 * Math.pow(v, 0.82);
+        const curl = Math.sin(v * Math.PI);
+        const r = openFactor * curl * petalWave * (0.52 + 0.52 * u);
+
+        const x = r * Math.cos(theta);
+        const z = r * Math.sin(theta);
+        const y = -0.88 + v * 1.42 - 0.24 * Math.pow(r, 1.55) * Math.cos(theta * 5);
+
+        const nx = Math.cos(theta) * 0.85;
+        const ny = 0.45 - 0.3 * v;
+        const nz = Math.sin(theta) * 0.85;
+
+        POINTS.push({
+          x, y, z, nx, ny, nz,
+          type: 'petal',
+          core: Math.exp(-4.5 * (r * r + Math.pow(v - 0.45, 2))),
+          tone: 0.35 + 0.65 * v,
+          seed: Math.random() * Math.PI * 2,
+          vx: (Math.random() - 0.5) * 2.1,
+          vy: -0.45 - Math.random() * 1.6,
+          vz: (Math.random() - 0.5) * 2.1
+        });
+      }
+    }
+
+    // Стебель
+    for (let i = 0; i < 170; i++) {
+      const t = i / 170;
+      const y = 0.42 + t * 1.52;
+      const bend = Math.sin(t * Math.PI) * 0.12;
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const rad = 0.045;
+        POINTS.push({
+          x: bend + Math.cos(ang) * rad,
+          y,
+          z: Math.sin(ang) * rad,
+          nx: Math.cos(ang),
+          ny: 0.1,
+          nz: Math.sin(ang),
+          type: 'stem',
+          core: 0,
+          tone: 0.5 + 0.5 * (1 - t),
+          seed: Math.random() * Math.PI * 2,
+          vx: (Math.random() - 0.5) * 1.2,
+          vy: -0.25 - Math.random() * 1.1,
+          vz: (Math.random() - 0.5) * 1.2
+        });
+      }
+    }
+
+    // Листья
+    for (const side of [-1, 1]) {
+      const baseY = side === -1 ? 0.92 : 1.18;
+      for (let i = 0; i < 26; i++) {
+        const u = i / 26;
+        for (let j = -8; j <= 8; j++) {
+          const v = j / 8;
+          const width = Math.sin(u * Math.PI) * 0.26;
+          if (Math.abs(v) > 1) continue;
+          const lx = side * (0.06 + u * 0.62);
+          const ly = baseY - Math.sin(u * Math.PI * 0.7) * 0.16 + Math.abs(v) * 0.04;
+          const lz = v * width;
+          POINTS.push({
+            x: lx, y: ly, z: lz,
+            nx: side * 0.3, ny: 0.85, nz: v * 0.4,
+            type: 'stem',
+            core: 0,
+            tone: 0.65 + 0.35 * (1 - Math.abs(v)),
+            seed: Math.random() * Math.PI * 2,
+            vx: side * (0.5 + Math.random()),
+            vy: -0.3 - Math.random(),
+            vz: (Math.random() - 0.5) * 1.3
+          });
+        }
+      }
+    }
+
+    // Орбитальные частицы вокруг бутона
+    const ORBITS = Array.from({ length: 190 }, (_, i) => ({
+      ring: i % 3,
+      angle: (i / 190) * Math.PI * 2 + Math.random() * 0.25,
+      radius: 0.82 + (i % 3) * 0.24 + (Math.random() - 0.5) * 0.08,
+      tiltX: (i % 3 === 0 ? 0.95 : i % 3 === 1 ? -0.65 : 0.35),
+      tiltZ: (i % 3 === 0 ? 0.25 : i % 3 === 1 ? 0.55 : -0.45),
+      speed: (i % 2 === 0 ? 1 : -1) * (0.55 + (i % 3) * 0.22),
+      size: 0.8 + Math.random() * 1.6,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    // Фоновая звёздная пыль
+    const DUST = Array.from({ length: 75 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 0.6 + Math.random() * 1.5,
+      speed: 0.015 + Math.random() * 0.035,
+      phase: Math.random() * Math.PI * 2,
+      warm: Math.random() > 0.45
+    }));
+
+    const LOOP_SEC = 15.0;
+    const startTime = performance.now();
+
+    function render(now) {
+      const elapsed = (now - startTime) / 1000;
+      const t = elapsed % LOOP_SEC;
+
+      // Ускоренная прокрутка кода bloom.py
+      const halfHeight = codeScroll.scrollHeight / 2 || 200;
+      const scrollY = (elapsed * 38) % halfHeight;
+      codeScroll.style.transform = `translateY(${-scrollY}px)`;
+
+      ctx.fillStyle = 'rgba(5, 5, 8, 0.88)';
+      ctx.fillRect(0, 0, W, H);
+
+      const appear = Math.min(1, t / 1.2);
+      const dissolve = t > 9.5 ? Math.min(1, (t - 9.5) / 4.0) : 0;
+      const fadeOut = t > 13.4 ? Math.max(0, 1 - (t - 13.4) / 1.4) : 1;
+      const globalAlpha = appear * fadeOut;
+
+      // Лёгкая мерцающая пыль на фоне
+      for (const d of DUST) {
+        const py = ((d.y - elapsed * d.speed) % 1 + 1) % 1;
+        const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(elapsed * 2.4 + d.phase));
+        ctx.fillStyle = d.warm
+          ? `rgba(255, 165, 185, ${0.35 * tw * globalAlpha})`
+          : `rgba(125, 235, 215, ${0.24 * tw * globalAlpha})`;
+        ctx.beginPath();
+        ctx.arc(d.x * W, py * H, d.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const yaw = elapsed * 0.72;
+      const pitch = 0.24 + Math.sin(elapsed * 0.5) * 0.06;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+
+      const cell = W < 420 ? 7 : 8;
+      const cols = Math.floor(W / cell);
+      const rows = Math.floor(H / cell);
+      const totalCells = cols * rows;
+
+      const zbuf = new Float32Array(totalCells);
+      zbuf.fill(-1e9);
+      const cellGlyph = new Uint8Array(totalCells);
+      const cellType = new Uint8Array(totalCells);
+      const cellLum = new Float32Array(totalCells);
+      const cellCore = new Float32Array(totalCells);
+
+      const scale = Math.min(W, H) * 0.35;
+      const centerX = cols * 0.5;
+      const centerY = rows * 0.43;
+      const lx = -0.45, ly = -0.65, lz = 0.62;
+
+      for (let i = 0; i < POINTS.length; i++) {
+        const p = POINTS[i];
+        const d2 = dissolve * dissolve;
+        const px0 = p.x + p.vx * d2 * 1.7 + Math.sin(elapsed * 2.2 + p.seed) * d2 * 0.16;
+        const py0 = p.y + p.vy * d2 * 1.5;
+        const pz0 = p.z + p.vz * d2 * 1.7 + Math.cos(elapsed * 2.2 + p.seed) * d2 * 0.16;
+
+        const x1 = px0 * cosY - pz0 * sinY;
+        const z1 = px0 * sinY + pz0 * cosY;
+        const y2 = py0 * cosP - z1 * sinP;
+        const z2 = py0 * sinP + z1 * cosP;
+
+        const depth = z2 + 3.1;
+        if (depth <= 0.2) continue;
+        const invZ = 1 / depth;
+
+        const sx = Math.round(centerX + (x1 * invZ * scale) / cell);
+        const sy = Math.round(centerY + (y2 * invZ * scale) / cell);
+        if (sx < 0 || sx >= cols || sy < 0 || sy >= rows) continue;
+
+        const idx = sy * cols + sx;
+        if (invZ > zbuf[idx]) {
+          zbuf[idx] = invZ;
+
+          const nx1 = p.nx * cosY - p.nz * sinY;
+          const nz1 = p.nx * sinY + p.nz * cosY;
+          const ny2 = p.ny * cosP - nz1 * sinP;
+          const nz2 = p.ny * sinP + nz1 * cosP;
+
+          const diff = Math.max(0, nx1 * lx + ny2 * ly + nz2 * lz);
+          const rim = Math.pow(1 - Math.abs(nz2), 2) * 0.5;
+          const lum = Math.min(1, (0.24 + diff * 0.78 + rim) * p.tone);
+
+          cellLum[idx] = lum;
+          cellCore[idx] = p.core;
+          cellType[idx] = p.type === 'petal' ? 1 : 2;
+          cellGlyph[idx] = Math.min(GLYPHS.length - 1, Math.floor(lum * GLYPHS.length));
+        }
+      }
+
+      // Многослойное свечение (алое + тёплое золотое ядро)
+      const pulse = 0.88 + 0.12 * Math.sin(elapsed * 2.1);
+      const outerGlow = ctx.createRadialGradient(
+        W * 0.5, H * 0.39, 12,
+        W * 0.5, H * 0.39, Math.min(W, H) * 0.44
+      );
+      outerGlow.addColorStop(0, `rgba(255, 195, 95, ${0.22 * pulse * globalAlpha * (1 - dissolve * 0.5)})`);
+      outerGlow.addColorStop(0.45, `rgba(255, 45, 95, ${0.20 * globalAlpha * (1 - dissolve * 0.6)})`);
+      outerGlow.addColorStop(1, 'rgba(5, 5, 8, 0)');
+      ctx.fillStyle = outerGlow;
+      ctx.fillRect(0, 0, W, H);
+
+      // Орбитальные кольца вокруг бутона
+      const roseCenterX = W * 0.5;
+      const roseCenterY = H * 0.36;
+      const orbitScale = Math.min(W, H) * 0.25;
+      for (const o of ORBITS) {
+        const ang = o.angle + elapsed * o.speed;
+        const ox = Math.cos(ang) * o.radius;
+        const oz = Math.sin(ang) * o.radius;
+        const oy = oz * Math.sin(o.tiltX) + ox * Math.sin(o.tiltZ) * 0.4;
+        const depth = oz * Math.cos(o.tiltX) + 2.6;
+        if (depth <= 0.4) continue;
+        const inv = 1 / depth;
+        const px = roseCenterX + ox * inv * orbitScale * 2.2;
+        const py = roseCenterY + oy * inv * orbitScale * 2.2;
+        const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(elapsed * 3.2 + o.phase));
+        const alpha = Math.min(1, inv * 1.4) * tw * globalAlpha * (1 - dissolve * 0.35);
+
+        ctx.fillStyle = o.ring === 2
+          ? `rgba(255, 215, 140, ${alpha * 0.85})`
+          : `rgba(255, 110, 155, ${alpha * 0.8})`;
+        ctx.beginPath();
+        ctx.arc(px, py, o.size * inv * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Отрисовка ASCII-розы
+      ctx.font = `600 ${cell + 1}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const type = cellType[idx];
+          if (type === 0) continue;
+
+          const lum = cellLum[idx];
+          const core = cellCore[idx];
+          const ch = GLYPHS[cellGlyph[idx]];
+          const alpha = Math.min(1, (0.38 + lum * 0.72) * globalAlpha);
+
+          if (type === 1) {
+            const red = Math.round(180 + lum * 75);
+            const green = Math.round(22 + Math.pow(lum, 1.7) * 95 + core * 110);
+            const blue = Math.round(58 + Math.pow(lum, 1.5) * 95 + core * 20);
+            ctx.fillStyle = `rgba(${Math.min(255, red)}, ${Math.min(255, green)}, ${Math.min(255, blue)}, ${alpha})`;
+            if (lum > 0.74 || core > 0.45) {
+              ctx.shadowColor = core > 0.45 ? 'rgba(255, 190, 90, 0.75)' : 'rgba(255, 75, 120, 0.7)';
+              ctx.shadowBlur = 9;
+            } else {
+              ctx.shadowBlur = 0;
+            }
+          } else {
+            const red = Math.round(28 + lum * 45);
+            const green = Math.round(135 + lum * 115);
+            const blue = Math.round(92 + lum * 75);
+            ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha * 0.92})`;
+            ctx.shadowBlur = 0;
+          }
+
+          ctx.fillText(ch, (c + 0.5) * cell, (r + 0.5) * cell);
+        }
+      }
+      ctx.shadowBlur = 0;
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
